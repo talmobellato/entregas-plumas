@@ -44,6 +44,12 @@ body{
 }
 body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:11}
 .hide{display:none!important}
+.aviso-pend{background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
+.aviso-pend .sec{color:var(--warn)}
+.pend-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid color-mix(in srgb,var(--warn) 25%,transparent)}
+.pend-item:first-of-type{border-top:0}
+.pend-item b{display:block;font-size:17px}
+.pend-item span{font-size:14px;opacity:.85}
 .wrap{max-width:600px;margin:0 auto;padding:20px 18px 56px}
 h1{font-size:20px;font-weight:600;margin:0;letter-spacing:-.01em}
 h2{font-size:18px;font-weight:600;margin:0 0 12px;letter-spacing:-.01em}
@@ -258,6 +264,11 @@ details.dia>summary b{flex:1;text-transform:capitalize}
 </section>
 
 <section id="telaApp" class="hide">
+
+  <div class="card aviso-pend hide" id="avisoPend" role="alert">
+    <div class="sec" style="margin-top:0">Você tem corridas não registradas</div>
+    <div id="avisoLista"></div>
+  </div>
 
   <section class="sec-app" id="secNovo" data-role="loja">
     <h2 class="stitle">Solicitar corrida</h2>
@@ -848,7 +859,7 @@ function entra(p){
   $("relJaPago").classList.toggle("hide", p !== "entregador");
   carregaZonas();
   carregaAjustes();
-  if (p === "loja") { iniciaForm(); carregaHistorico(); }
+  if (p === "loja") { iniciaForm(); carregaHistorico(); carregaPendentes(); }
   carregaPedidos();
   timer = setInterval(carregaPedidos, 30000);
   document.querySelectorAll("[data-go]").forEach(b => { b.onclick = () => rolar($(b.dataset.go)); });
@@ -1219,11 +1230,35 @@ $("relCopiar").onclick = async () => {
 };
 
 let rVeic = "carro", rCont = 0;
+
+let pendAtual = null;
+async function carregaPendentes(){
+  const { data, error } = await db.from("corridas_pendentes").select("*").eq("resolvida", false).order("id");
+  const box = $("avisoPend");
+  if (error || !data || !data.length) { box.classList.add("hide"); return; }
+  $("avisoLista").innerHTML = data.map(p => {
+    const dt = p.data ? p.data.split("-").reverse().slice(0,2).join("/") : "data a informar";
+    return `<div class="pend-item"><div><b>${esc(p.destino)}</b><span>${esc(p.rotulo || "")} · ${dt}</span></div><button class="primary" style="width:auto;padding:12px 18px" data-pend="${p.id}">Registrar</button></div>`;
+  }).join("");
+  box.classList.remove("hide");
+  box._dados = data;
+  box.querySelectorAll("[data-pend]").forEach(b => { b.onclick = () => abrePendente(Number(b.dataset.pend)); });
+  toast("Você tem " + data.length + (data.length === 1 ? " corrida não registrada." : " corridas não registradas."));
+}
+function abrePendente(id){
+  const p = ($("avisoPend")._dados || []).find(x => x.id === id);
+  if (!p) return;
+  abreRetro();
+  pendAtual = id;
+  $("rEnd").value = p.destino + ", ";
+  if (p.data) $("rData").value = p.data; else $("rData").value = "";
+  $("rEnd").focus();
+}
 function abreRetro(){
   const iso = isoDia(new Date());
   $("rData").value = iso; $("rData").max = iso; $("rHora").value = "12:00";
   $("rEnd").value = ""; $("rRecebeu").value = ""; $("rValor").value = "";
-  rCont = 0; $("rOk").classList.add("hide"); $("rErr").classList.add("hide");
+  pendAtual = null; rCont = 0; $("rOk").classList.add("hide"); $("rErr").classList.add("hide");
   $("modalRetro").classList.remove("hide");
 }
 async function salvaRetro(){
@@ -1241,6 +1276,7 @@ async function salvaRetro(){
   });
   if (error) return erro("Não foi possível salvar. Tente de novo.");
   rCont++;
+  if (pendAtual) { await db.from("corridas_pendentes").update({ resolvida: true }).eq("id", pendAtual); pendAtual = null; carregaPendentes(); }
   $("rErr").classList.add("hide");
   $("rOk").textContent = rCont === 1 ? "Registrada. Pode adicionar outra." : rCont + " registradas. Pode adicionar outra.";
   $("rOk").classList.remove("hide");
